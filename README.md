@@ -1,5 +1,7 @@
 # Live Location Tracer
 
+![banner](banner.svg)
+
 Record your own walk, run or ride in the browser and watch the trail, distance and speed update live.
 
 **Live:** https://sloth-zip.github.io/live-location-tracer/
