@@ -12,16 +12,37 @@
 
   var points = [], mode = "idle", watchId = null, demoTimer = null, tick = null, wake = null;
   var startedAt = 0, lastAcc = null, viewing = null, speedNow = 0;
-  var KEY = "llt.trips";
+  var KEY = "llt.trips", LIVE = "llt.live", lastKept = 0;
 
   /* ---------- helpers ---------- */
   function say(msg, warn) { el.status.textContent = msg; el.status.className = "status" + (warn ? " warn" : ""); }
-  function cssVar(n) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
+  var colours = {}; // read once per theme, not on every frame
+  function cssVar(n) { return colours[n] || (colours[n] = getComputedStyle(document.documentElement).getPropertyValue(n).trim()); }
 
   function loadTrips() { try { return JSON.parse(localStorage.getItem(KEY) || "[]"); } catch (e) { return []; } }
   function saveTrips(list) {
     try { localStorage.setItem(KEY, JSON.stringify(list)); return true; } catch (e) { return false; }
   }
+
+  // The route being recorded is also kept on the device, so a reload or a closed tab does not lose it.
+  function keepLive(force) {
+    if (mode !== "tracing" || points.length < 2 || (!force && Date.now() - lastKept < 5000)) return;
+    lastKept = Date.now();
+    try { localStorage.setItem(LIVE, JSON.stringify(points)); } catch (e) {}
+  }
+  function dropLive() { try { localStorage.removeItem(LIVE); } catch (e) {} }
+  function recover() {
+    var kept;
+    try { kept = JSON.parse(localStorage.getItem(LIVE) || "null"); } catch (e) {}
+    if (!kept || kept.length < 2) return false;
+    var s = G.summarize(kept), list = loadTrips();
+    list.unshift({ id: String(Date.now()), name: "Recovered trip, " + new Date(kept[0].t).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }), points: kept, distance: s.distance, duration: s.duration });
+    if (!saveTrips(list)) return false;
+    dropLive();
+    return true;
+  }
+  addEventListener("pagehide", function () { keepLive(true); });
+  document.addEventListener("visibilitychange", function () { if (document.hidden) keepLive(true); });
 
   /* ---------- drawing ---------- */
   function fit() {
@@ -53,7 +74,11 @@
       g.addColorStop(0, ca); g.addColorStop(1, cb);
       ctx.strokeStyle = g; ctx.shadowColor = cb; ctx.shadowBlur = 8;
       ctx.beginPath(); ctx.moveTo(xy[0][0], xy[0][1]);
-      for (var i = 1; i < n; i++) ctx.lineTo(xy[i][0], xy[i][1]);
+      var px = xy[0][0], py = xy[0][1]; // skip points that fall on the same spot on screen
+      for (var i = 1; i < n; i++) {
+        if (i < n - 1 && Math.abs(xy[i][0] - px) + Math.abs(xy[i][1] - py) < 1.5) continue;
+        px = xy[i][0]; py = xy[i][1]; ctx.lineTo(px, py);
+      }
       ctx.stroke(); ctx.shadowBlur = 0;
     }
     // start marker
@@ -122,7 +147,7 @@
     }
     points.push({ lat: fix.lat, lon: fix.lon, t: fix.t });
     if (points.length > 20000) points.splice(1, 1); // keep memory bounded on very long trips
-    refresh();
+    refresh(); keepLive(false);
   }
 
   /* ---------- tracing from the device ---------- */
@@ -156,7 +181,7 @@
     startClock(); keepAwake();
   }
 
-  function startClock() { stopClock(); tick = setInterval(function () { renderStats(); if (mode !== "idle") draw(); }, 1000); }
+  function startClock() { stopClock(); tick = setInterval(function () { if (!document.hidden) renderStats(); }, 1000); }
   function stopClock() { if (tick) { clearInterval(tick); tick = null; } }
   function keepAwake() {
     try { if (navigator.wakeLock) navigator.wakeLock.request("screen").then(function (l) { wake = l; }).catch(function () {}); } catch (e) {}
@@ -185,14 +210,16 @@
     if (watchId != null) { navigator.geolocation.clearWatch(watchId); watchId = null; }
     if (demoTimer) { clearInterval(demoTimer); demoTimer = null; }
     stopClock(); release();
+    if (mode === "tracing" && !save) dropLive();
     var wasDemo = mode === "demo";
     setMode("idle"); speedNow = 0;
     if (save && points.length > 1) {
       var s = G.summarize(points);
       var trip = { id: String(Date.now()), name: (wasDemo ? "Demo walk, " : "Trip, ") + new Date().toLocaleString([], { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }), points: points.slice(), distance: s.distance, duration: s.duration };
       var list = loadTrips(); list.unshift(trip);
+      if (!wasDemo) { try { localStorage.setItem(LIVE, JSON.stringify(points)); } catch (e) {} }
       if (!saveTrips(list)) { list.pop(); say("Stopped. This browser has no room to save the trip. Delete an old trip to make space.", true); }
-      else say("Saved. " + G.fmtDistance(s.distance) + " in " + G.fmtDuration(s.duration) + ".");
+      else { if (!wasDemo) dropLive(); say("Saved. " + G.fmtDistance(s.distance) + " in " + G.fmtDuration(s.duration) + "."); }
       renderTrips();
     } else if (save) { say("Stopped. Not enough movement to save a trip."); }
     refresh();
@@ -237,10 +264,12 @@
   el.stop.addEventListener("click", function () { endTrace(true); });
   el.reset.addEventListener("click", function () {
     if (mode !== "idle") endTrace(false);
-    points = []; viewing = null; lastAcc = null; speedNow = 0; setMode("idle"); say("Cleared."); refresh();
+    dropLive(); points = []; viewing = null; lastAcc = null; speedNow = 0; setMode("idle"); say("Cleared."); refresh();
   });
   var rt; window.addEventListener("resize", function () { clearTimeout(rt); rt = setTimeout(draw, 80); });
-  setInterval(function () { if (mode === "tracing" || mode === "demo") draw(); }, 80); // smooth pulse on the live dot
+  var mapSeen = true;
+  if ("IntersectionObserver" in window) new IntersectionObserver(function (e) { mapSeen = e[0].isIntersecting; }).observe(canvas);
+  setInterval(function () { if ((mode === "tracing" || mode === "demo") && mapSeen && !document.hidden) draw(); }, 100); // smooth pulse on the live dot
 
   /* ---------- theme and background ---------- */
   var tb = $("themebtn");
@@ -252,7 +281,7 @@
     document.documentElement.dataset.theme = n;
     try { localStorage.setItem("theme", n); } catch (e) {}
     var m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = n === "dark" ? "#07040d" : "#f5f1ff";
-    paintBtn(); draw();
+    paintBtn(); colours = {}; draw();
     setTimeout(function () { document.documentElement.classList.remove("tswitch"); }, 80);
   });
   (function () {
@@ -263,5 +292,7 @@
     (function loop() { x += (tx - x) * 0.06; y += (ty - y) * 0.06; f.style.transform = "translate3d(" + (x - r) + "px," + (y - r) + "px,0)"; requestAnimationFrame(loop); })();
   })();
 
+  var back = recover();
   renderTrips(); setMode("idle"); refresh();
+  if (back) say("Your last trace was interrupted. It is now in Saved trips.");
 })();

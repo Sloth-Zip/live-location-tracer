@@ -11,6 +11,7 @@ Record your own walk, run or ride in the browser and watch the trail, distance a
 - Distance, time, current, average and top speed, and GPS accuracy
 - Filters out GPS jitter and very inaccurate fixes
 - Saves trips in your browser, and exports any trip as GPX
+- Recovers your route if the page reloads or closes while tracing
 - Demo walk for trying it without GPS
 - Light and dark themes
 
