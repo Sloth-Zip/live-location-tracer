@@ -1,5 +1,7 @@
 # Live Location Tracer
 
+![tests](https://github.com/Sloth-Zip/live-location-tracer/actions/workflows/tests.yml/badge.svg)
+
 ![banner](banner.svg)
 
 Record your own walk, run or ride in the browser and watch the trail, distance and speed update live.
@@ -35,3 +37,7 @@ node tests.js
 ```
 
 Plain HTML, CSS and JavaScript. No libraries.
+
+## Themes
+
+Pick violet, midnight or emerald and cream from the dots on the page. Tap empty space for a splash.
